@@ -160,11 +160,18 @@ namespace TranslationEditor
 
             if (importDlg.ShowDialog(this) == DialogResult.OK)
             {
-                exportDir = Path.GetDirectoryName(importDlg.FileName);
+                string filePath = importDlg.FileName;
+                exportDir = Path.GetDirectoryName(filePath);
                 status.Text = "Importing... Please wait.";
                 try
                 {
-                    document = ExcelSerializer.Import(importDlg.FileName);
+                    string ext = Path.GetExtension(filePath);
+                    if (ext == ".xlsx")
+                        document = ExcelSerializer.Import(filePath);
+                    else if (ext == ".csv")
+                        document = CsvSerializer.Import(filePath);
+                    else
+                        throw new Exception("Unsupported file format!");
                 }
                 catch (Exception ex)
                 {
@@ -185,11 +192,18 @@ namespace TranslationEditor
 
             if (exportDlg.ShowDialog(this) == DialogResult.OK)
             {
-                exportDir = Path.GetDirectoryName(exportDlg.FileName);
+                string filePath = exportDlg.FileName;
+                exportDir = Path.GetDirectoryName(filePath);
                 status.Text = "Exporting... Please wait.";
                 try
                 {
-                    ExcelSerializer.Export(document, exportDlg.FileName);
+                    string ext = Path.GetExtension(filePath);
+                    if (ext == ".xlsx")
+                        ExcelSerializer.Export(document, filePath);
+                    else if (ext == ".csv")
+                        CsvSerializer.Export(document, filePath);
+                    else
+                        throw new Exception("Unsupported file format!");
                 }
                 catch (Exception ex)
                 {

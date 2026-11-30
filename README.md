@@ -4,9 +4,9 @@
 
 ## Compilation and runtime dependencies
 
-- Microsoft Visual Studio 2019
-- C# and .Net 4.0 or higher
-- Newtonsoft.Json 12.0 *(via NuGet)*
+- Microsoft Visual Studio 2026
+- C# and .Net 4.6.2 or higher
+- Newtonsoft.Json 13.0 *(via NuGet)*
 - EPPlus 4.5 *(via NuGet)*
 
 ## Features

@@ -11,7 +11,7 @@
 
 ## Features
 - Multiline editing *(yes, UE4 still doesn't support it)*
-- Export and Import from Excel files
+- Export and Import from Excel and CSV files
 - Sort by any column
 - Search text
 

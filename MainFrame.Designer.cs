@@ -28,9 +28,9 @@
         /// </summary>
         private void InitializeComponent()
         {
-            System.Windows.Forms.DataGridViewCellStyle dataGridViewCellStyle4 = new System.Windows.Forms.DataGridViewCellStyle();
-            System.Windows.Forms.DataGridViewCellStyle dataGridViewCellStyle6 = new System.Windows.Forms.DataGridViewCellStyle();
-            System.Windows.Forms.DataGridViewCellStyle dataGridViewCellStyle5 = new System.Windows.Forms.DataGridViewCellStyle();
+            System.Windows.Forms.DataGridViewCellStyle dataGridViewCellStyle1 = new System.Windows.Forms.DataGridViewCellStyle();
+            System.Windows.Forms.DataGridViewCellStyle dataGridViewCellStyle3 = new System.Windows.Forms.DataGridViewCellStyle();
+            System.Windows.Forms.DataGridViewCellStyle dataGridViewCellStyle2 = new System.Windows.Forms.DataGridViewCellStyle();
             this.menu = new System.Windows.Forms.MenuStrip();
             this.fileToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.openMenuBtn = new System.Windows.Forms.ToolStripMenuItem();
@@ -40,6 +40,8 @@
             this.importMenuBtn = new System.Windows.Forms.ToolStripMenuItem();
             this.exportMenuBtn = new System.Windows.Forms.ToolStripMenuItem();
             this.toolStripMenuItem1 = new System.Windows.Forms.ToolStripSeparator();
+            this.optionsMenuBtn = new System.Windows.Forms.ToolStripMenuItem();
+            this.toolStripMenuItem4 = new System.Windows.Forms.ToolStripSeparator();
             this.exitMenuBtn = new System.Windows.Forms.ToolStripMenuItem();
             this.editToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.copyMenuBtn = new System.Windows.Forms.ToolStripMenuItem();
@@ -56,6 +58,7 @@
             this.status = new System.Windows.Forms.ToolStripStatusLabel();
             this.rowCount = new System.Windows.Forms.ToolStripStatusLabel();
             this.nativeCulture = new System.Windows.Forms.ToolStripStatusLabel();
+            this.mcpStatus = new System.Windows.Forms.ToolStripStatusLabel();
             this.toolbar = new System.Windows.Forms.ToolStrip();
             this.openToolBtn = new System.Windows.Forms.ToolStripButton();
             this.saveToolBtn = new System.Windows.Forms.ToolStripButton();
@@ -118,6 +121,8 @@
             this.importMenuBtn,
             this.exportMenuBtn,
             this.toolStripMenuItem1,
+            this.optionsMenuBtn,
+            this.toolStripMenuItem4,
             this.exitMenuBtn});
             this.fileToolStripMenuItem.Name = "fileToolStripMenuItem";
             this.fileToolStripMenuItem.Size = new System.Drawing.Size(37, 20);
@@ -178,6 +183,18 @@
             // 
             this.toolStripMenuItem1.Name = "toolStripMenuItem1";
             this.toolStripMenuItem1.Size = new System.Drawing.Size(191, 6);
+            // 
+            // optionsMenuBtn
+            // 
+            this.optionsMenuBtn.Name = "optionsMenuBtn";
+            this.optionsMenuBtn.Size = new System.Drawing.Size(194, 22);
+            this.optionsMenuBtn.Text = "Options...";
+            this.optionsMenuBtn.Click += new System.EventHandler(this.OnOptions);
+            // 
+            // toolStripMenuItem4
+            // 
+            this.toolStripMenuItem4.Name = "toolStripMenuItem4";
+            this.toolStripMenuItem4.Size = new System.Drawing.Size(191, 6);
             // 
             // exitMenuBtn
             // 
@@ -285,9 +302,11 @@
             this.statusbar.Items.AddRange(new System.Windows.Forms.ToolStripItem[] {
             this.status,
             this.rowCount,
-            this.nativeCulture});
+            this.nativeCulture,
+            this.mcpStatus});
             this.statusbar.Location = new System.Drawing.Point(0, 428);
             this.statusbar.Name = "statusbar";
+            this.statusbar.ShowItemToolTips = true;
             this.statusbar.Size = new System.Drawing.Size(800, 22);
             this.statusbar.TabIndex = 1;
             this.statusbar.Text = "statusStrip1";
@@ -295,7 +314,7 @@
             // status
             // 
             this.status.Name = "status";
-            this.status.Size = new System.Drawing.Size(659, 17);
+            this.status.Size = new System.Drawing.Size(587, 17);
             this.status.Spring = true;
             this.status.Text = "Ready";
             this.status.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
@@ -312,6 +331,14 @@
             this.nativeCulture.Name = "nativeCulture";
             this.nativeCulture.Size = new System.Drawing.Size(83, 17);
             this.nativeCulture.Text = "Native Culture";
+            // 
+            // mcpStatus
+            // 
+            this.mcpStatus.ImageAlign = System.Drawing.ContentAlignment.MiddleLeft;
+            this.mcpStatus.Margin = new System.Windows.Forms.Padding(8, 3, 0, 2);
+            this.mcpStatus.Name = "mcpStatus";
+            this.mcpStatus.Size = new System.Drawing.Size(33, 17);
+            this.mcpStatus.Text = "MCP";
             // 
             // toolbar
             // 
@@ -561,11 +588,11 @@
             this.dataGrid.BackgroundColor = System.Drawing.Color.SkyBlue;
             this.dataGrid.BorderStyle = System.Windows.Forms.BorderStyle.None;
             this.dataGrid.ColumnHeadersBorderStyle = System.Windows.Forms.DataGridViewHeaderBorderStyle.Single;
-            dataGridViewCellStyle4.Alignment = System.Windows.Forms.DataGridViewContentAlignment.MiddleCenter;
-            dataGridViewCellStyle4.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(255)))), ((int)(((byte)(192)))), ((int)(((byte)(128)))));
-            dataGridViewCellStyle4.Font = new System.Drawing.Font("Arial Unicode MS", 11F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(204)));
-            dataGridViewCellStyle4.WrapMode = System.Windows.Forms.DataGridViewTriState.True;
-            this.dataGrid.ColumnHeadersDefaultCellStyle = dataGridViewCellStyle4;
+            dataGridViewCellStyle1.Alignment = System.Windows.Forms.DataGridViewContentAlignment.MiddleCenter;
+            dataGridViewCellStyle1.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(255)))), ((int)(((byte)(192)))), ((int)(((byte)(128)))));
+            dataGridViewCellStyle1.Font = new System.Drawing.Font("Arial Unicode MS", 11F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(204)));
+            dataGridViewCellStyle1.WrapMode = System.Windows.Forms.DataGridViewTriState.True;
+            this.dataGrid.ColumnHeadersDefaultCellStyle = dataGridViewCellStyle1;
             this.dataGrid.ColumnHeadersHeight = 24;
             this.dataGrid.ColumnHeadersHeightSizeMode = System.Windows.Forms.DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
             this.dataGrid.Columns.AddRange(new System.Windows.Forms.DataGridViewColumn[] {
@@ -574,14 +601,14 @@
             this.colKey,
             this.colSource,
             this.colTranslation});
-            dataGridViewCellStyle6.Alignment = System.Windows.Forms.DataGridViewContentAlignment.MiddleLeft;
-            dataGridViewCellStyle6.BackColor = System.Drawing.SystemColors.Window;
-            dataGridViewCellStyle6.Font = new System.Drawing.Font("Arial Unicode MS", 11F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(204)));
-            dataGridViewCellStyle6.ForeColor = System.Drawing.SystemColors.ControlText;
-            dataGridViewCellStyle6.SelectionBackColor = System.Drawing.Color.SteelBlue;
-            dataGridViewCellStyle6.SelectionForeColor = System.Drawing.SystemColors.HighlightText;
-            dataGridViewCellStyle6.WrapMode = System.Windows.Forms.DataGridViewTriState.True;
-            this.dataGrid.DefaultCellStyle = dataGridViewCellStyle6;
+            dataGridViewCellStyle3.Alignment = System.Windows.Forms.DataGridViewContentAlignment.MiddleLeft;
+            dataGridViewCellStyle3.BackColor = System.Drawing.SystemColors.Window;
+            dataGridViewCellStyle3.Font = new System.Drawing.Font("Arial Unicode MS", 11F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(204)));
+            dataGridViewCellStyle3.ForeColor = System.Drawing.SystemColors.ControlText;
+            dataGridViewCellStyle3.SelectionBackColor = System.Drawing.Color.SteelBlue;
+            dataGridViewCellStyle3.SelectionForeColor = System.Drawing.SystemColors.HighlightText;
+            dataGridViewCellStyle3.WrapMode = System.Windows.Forms.DataGridViewTriState.True;
+            this.dataGrid.DefaultCellStyle = dataGridViewCellStyle3;
             this.dataGrid.Dock = System.Windows.Forms.DockStyle.Fill;
             this.dataGrid.EnableHeadersVisualStyles = false;
             this.dataGrid.GridColor = System.Drawing.Color.SteelBlue;
@@ -601,8 +628,8 @@
             // colNumber
             // 
             this.colNumber.AutoSizeMode = System.Windows.Forms.DataGridViewAutoSizeColumnMode.None;
-            dataGridViewCellStyle5.ForeColor = System.Drawing.Color.SteelBlue;
-            this.colNumber.DefaultCellStyle = dataGridViewCellStyle5;
+            dataGridViewCellStyle2.ForeColor = System.Drawing.Color.SteelBlue;
+            this.colNumber.DefaultCellStyle = dataGridViewCellStyle2;
             this.colNumber.HeaderText = "#";
             this.colNumber.Name = "colNumber";
             this.colNumber.ReadOnly = true;
@@ -663,6 +690,8 @@
             this.MinimumSize = new System.Drawing.Size(320, 240);
             this.Name = "MainFrame";
             this.Text = "Translation Editor for UE4";
+            this.FormClosing += new System.Windows.Forms.FormClosingEventHandler(this.OnFormClosing);
+            this.Shown += new System.EventHandler(this.OnShown);
             this.menu.ResumeLayout(false);
             this.menu.PerformLayout();
             this.statusbar.ResumeLayout(false);
@@ -716,6 +745,7 @@
         private System.Windows.Forms.ToolStripLabel toolStripLabel1;
         private System.Windows.Forms.DataGridView dataGrid;
         private System.Windows.Forms.ToolStripStatusLabel nativeCulture;
+        private System.Windows.Forms.ToolStripStatusLabel mcpStatus;
         private System.Windows.Forms.ToolStripSeparator toolStripSeparator4;
         private System.Windows.Forms.ToolStripButton findToolBtn;
         private System.Windows.Forms.ToolStripMenuItem editToolStripMenuItem;
@@ -736,6 +766,8 @@
         private System.Windows.Forms.DataGridViewTextBoxColumn colSource;
         private System.Windows.Forms.DataGridViewTextBoxColumn colTranslation;
         private System.Windows.Forms.SaveFileDialog exportDlg;
+        private System.Windows.Forms.ToolStripMenuItem optionsMenuBtn;
+        private System.Windows.Forms.ToolStripSeparator toolStripMenuItem4;
     }
 }
 

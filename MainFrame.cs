@@ -1,11 +1,13 @@
 ﻿using System;
-using System.IO;
-using System.Text;
-using System.Text.RegularExpressions;
-using System.Windows.Forms;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
 using System.Media;
 using System.Reflection;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using System.Windows.Forms;
 
 namespace TranslationEditor
 {
@@ -22,6 +24,11 @@ namespace TranslationEditor
         private string exportDir = "";
 
         private FindDialog findDlg = null;
+        private McpServer mcpServer = null;
+        private Properties.Settings settings => Properties.Settings.Default;
+
+        private readonly Bitmap mcpDotOn = CreateDotBitmap(Color.FromArgb(0x2E, 0x7D, 0x32));
+        private readonly Bitmap mcpDotOff = CreateDotBitmap(Color.FromArgb(0xC6, 0x28, 0x28));
 
         //
         // Constructors and destructor
@@ -43,6 +50,20 @@ namespace TranslationEditor
                 Type dgvType = dataGrid.GetType();
                 PropertyInfo pi = dgvType.GetProperty("DoubleBuffered", BindingFlags.Instance | BindingFlags.NonPublic);
                 pi.SetValue(dataGrid, true, null);
+            }
+        }
+
+        private void OnShown(object sender, EventArgs e)
+        {
+            SyncMcpServer();
+        }
+
+        private void OnFormClosing(object sender, FormClosingEventArgs e)
+        {
+            if (mcpServer != null)
+            {
+                mcpServer.Dispose();
+                mcpServer = null;
             }
         }
 
@@ -291,6 +312,13 @@ namespace TranslationEditor
         {
             AboutDialog dlg = new AboutDialog();
             dlg.ShowDialog(this);
+        }
+
+        private void OnOptions(object sender, EventArgs e)
+        {
+            Options dlg = new Options();
+            if (dlg.ShowDialog(this) == DialogResult.OK)
+                SyncMcpServer();
         }
 
         private void OnExit(object sender, EventArgs e)
@@ -549,6 +577,84 @@ namespace TranslationEditor
             }
             else
                 SystemSounds.Beep.Play();
+        }
+
+        //
+        // MCP Server
+        //
+
+        private static Bitmap CreateDotBitmap(Color color)
+        {
+            Bitmap bmp = new Bitmap(16, 16);
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                using (SolidBrush brush = new SolidBrush(color))
+                    g.FillEllipse(brush, 4, 4, 8, 8);
+            }
+            return bmp;
+        }
+
+        private void UpdateMcpStatus()
+        {
+            bool running = mcpServer != null && mcpServer.IsRunning;
+
+            mcpStatus.Image = running ? mcpDotOn : mcpDotOff;
+            mcpStatus.ToolTipText = running
+                ? "MCP server listening on " + McpServer.BuildUrl(mcpServer.Port)
+                : "MCP server stopped";
+        }
+
+        private Task RunOnUiAsync(Action action)
+        {
+            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action(() =>
+                {
+                    try { action(); tcs.SetResult(true); }
+                    catch (Exception ex) { tcs.SetException(ex); }
+                }));
+            }
+            else
+            {
+                try { action(); tcs.SetResult(true); }
+                catch (Exception ex) { tcs.SetException(ex); }
+            }
+            return tcs.Task;
+        }
+
+        private void SyncMcpServer()
+        {
+            if (mcpServer == null)
+                mcpServer = new McpServer(RunOnUiAsync);
+
+            if (!settings.McpEnabled)
+            {
+                if (mcpServer.IsRunning)
+                    status.Text = "MCP server stopped.";
+                mcpServer.Stop();
+                UpdateMcpStatus();
+                return;
+            }
+
+            if (mcpServer.IsRunning && mcpServer.Port == settings.McpPort)
+            {
+                UpdateMcpStatus();
+                return;
+            }
+
+            try
+            {
+                mcpServer.Start(settings.McpPort);
+                status.Text = "MCP server listening on " + McpServer.BuildUrl(settings.McpPort);
+            }
+            catch (Exception ex)
+            {
+                status.Text = string.Format("MCP server failed to start on port {0}: {1}", settings.McpPort, ex.Message);
+            }
+            UpdateMcpStatus();
         }
 
         //

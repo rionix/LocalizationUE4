@@ -73,6 +73,8 @@
       <DependentUpon>FindDialog.cs</DependentUpon>
     </Compile>
     <Compile Include="McpServer.cs" />
+    <Compile Include="McpServer.Http.cs" />
+    <Compile Include="McpServer.Protocol.cs" />
     <Compile Include="Options.cs">
       <SubType>Form</SubType>
     </Compile>

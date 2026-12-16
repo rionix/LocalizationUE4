@@ -1,29 +1,42 @@
 ﻿using System;
-using System.IO;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Net;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
 
 namespace TranslationEditor
 {
-    public class McpServer : IDisposable
+    public partial class McpServer : IDisposable
     {
+        //
+        // Transport Constants
+        //
+
+        private const int MaxRequestBodyBytes = 4 * 1024 * 1024;
+
         //
         // Internal Data
         //
 
-        private HttpListener _listener;
-        private CancellationTokenSource _cts;
-        private readonly Func<Action, Task> _runOnUiAsync;
+        private readonly object _sync = new object();
+        private readonly Func<Action, CancellationToken, Task> _runOnUiAsync;
+        private readonly Action<string> _log;
+        private ServerRun _run;
 
         //
         // Public Info
         //
 
-        public bool IsRunning => _listener != null && _listener.IsListening;
+        public bool IsRunning
+        {
+            get
+            {
+                ServerRun run = _run;
+                return run != null && run.IsAccepting;
+            }
+        }
+
         public int Port { get; private set; }
 
         //
@@ -39,9 +52,10 @@ namespace TranslationEditor
         // Constructors and destructor
         //
 
-        public McpServer(Func<Action, Task> runOnUiAsync = null)
+        public McpServer(Func<Action, CancellationToken, Task> runOnUiAsync = null, Action<string> log = null)
         {
             _runOnUiAsync = runOnUiAsync;
+            _log = log;
         }
 
         public void Dispose()
@@ -55,276 +69,179 @@ namespace TranslationEditor
 
         public void Start(int port)
         {
-            Stop();
+            lock (_sync)
+            {
+                StopRun();
 
-            Port = port;
-            _cts = new CancellationTokenSource();
-            _listener = new HttpListener();
-            // Loopback-only prefix: no URL ACL is needed and the app does not require elevation.
-            // Hosting on "+" or a non-local address would require "netsh http add urlacl".
-            _listener.Prefixes.Add(BuildUrl(port) + "/");
-            _listener.Start();
+                var listener = new HttpListener();
+                // Loopback-only prefix: no URL ACL is needed and the app does not require elevation.
+                listener.Prefixes.Add(BuildUrl(port) + "/");
+                var cts = new CancellationTokenSource();
+                try
+                {
+                    listener.Start();
+                }
+                catch
+                {
+                    listener.Close();
+                    cts.Dispose();
+                    throw;
+                }
 
-            HttpListener listener = _listener;
-            CancellationToken token = _cts.Token;
-            Task.Run(() => ListenLoopAsync(listener, token));
+                var run = new ServerRun(listener, cts, port);
+                _run = run;
+                Port = port;
+                run.AcceptTask = AcceptLoopAsync(run);
+                Log("Listening on " + BuildUrl(port));
+            }
         }
 
         public void Stop()
         {
-            if (_cts != null)
+            lock (_sync)
             {
-                _cts.Cancel();
-                _cts.Dispose();
-                _cts = null;
+                StopRun();
             }
+        }
 
-            if (_listener != null)
-            {
-                try { _listener.Stop(); } catch { }
-                try { _listener.Close(); } catch { }
-                _listener = null;
-            }
+        private void StopRun()
+        {
+            ServerRun run = _run;
+            if (run == null)
+                return;
+
+            _run = null;
+            run.Cts.Cancel();
+            try { run.Listener.Close(); } catch { }
+
+            // Do not block the UI thread (it may be needed by an in-flight tool call).
+            Task.Run(() => StopRunAsync(run));
+        }
+
+        private async Task StopRunAsync(ServerRun run)
+        {
+            await run.DrainAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+            Log("Stopped");
         }
 
         //
-        // Core Loop
+        // Accept Loop
         //
 
-        private async Task ListenLoopAsync(HttpListener listener, CancellationToken token)
-        {
-            while (!token.IsCancellationRequested && listener.IsListening)
-            {
-                try
-                {
-                    var context = await listener.GetContextAsync().ConfigureAwait(false);
-                    // No cancellation token here: a cancelled token would drop the context
-                    // and leave the client waiting for a response that never comes.
-                    var _ = Task.Run(() => HandleRequestAsync(context));
-                }
-                catch (HttpListenerException) { break; }
-                catch (ObjectDisposedException) { break; }
-                catch { /* Ignore isolated connection failures */ }
-            }
-        }
-
-        private async Task HandleRequestAsync(HttpListenerContext context)
-        {
-            var req = context.Request;
-            var res = context.Response;
-
-            try
-            {
-                // Browsers always send Origin on cross-site requests; native MCP clients never do.
-                if (req.Headers["Origin"] != null)
-                {
-                    res.StatusCode = 403;
-                    res.Close();
-                    return;
-                }
-
-                if (req.HttpMethod == "OPTIONS")
-                {
-                    res.StatusCode = 204;
-                    res.Close();
-                    return;
-                }
-
-                // Some clients probe endpoint availability with a plain GET
-                if (req.HttpMethod == "GET")
-                {
-                    res.StatusCode = 405; // Method Not Allowed: we never open an SSE stream, all traffic goes over POST
-                    res.Close();
-                    return;
-                }
-
-                if (req.HttpMethod != "POST")
-                {
-                    res.StatusCode = 405;
-                    res.Close();
-                    return;
-                }
-
-                string body;
-                // JSON payloads are UTF-8 by spec; HttpListenerRequest.ContentEncoding falls back
-                // to the ANSI code page when no charset is given, which would corrupt non-ASCII text.
-                using (var reader = new StreamReader(req.InputStream, Encoding.UTF8))
-                {
-                    body = await reader.ReadToEndAsync().ConfigureAwait(false);
-                }
-
-                JObject rpcRequest;
-                try
-                {
-                    rpcRequest = JObject.Parse(body);
-                }
-                catch
-                {
-                    await WriteJsonAsync(res, 400, CreateErrorResponse(null, -32700, "Parse error")).ConfigureAwait(false);
-                    return;
-                }
-
-                JToken id = rpcRequest["id"];
-                string method = rpcRequest.Value<string>("method") ?? string.Empty;
-                JObject @params = rpcRequest["params"] as JObject ?? new JObject();
-
-                // Notifications (no id, e.g. notifications/initialized) expect no JSON-RPC response
-                if (id == null || id.Type == JTokenType.Null)
-                {
-                    res.StatusCode = 202;
-                    res.Close();
-                    return;
-                }
-
-                JObject responseObj = await DispatchMethodAsync(id, method, @params).ConfigureAwait(false);
-                await WriteJsonAsync(res, 200, responseObj).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                try
-                {
-                    await WriteJsonAsync(res, 500, CreateErrorResponse(null, -32603, ex.Message)).ConfigureAwait(false);
-                }
-                catch { }
-            }
-        }
-
-        private async Task<JObject> DispatchMethodAsync(JToken id, string method, JObject @params)
-        {
-            switch (method)
-            {
-                case "initialize":
-                    return CreateSuccessResponse(id, new JObject
-                    {
-                        ["protocolVersion"] = @params.Value<string>("protocolVersion") ?? "2024-11-05",
-                        ["capabilities"] = new JObject
-                        {
-                            ["tools"] = new JObject { ["listChanged"] = false }
-                        },
-                        ["serverInfo"] = new JObject
-                        {
-                            ["name"] = "LocalizationUE4",
-                            ["version"] = "1.0.0"
-                        }
-                    });
-
-                case "ping":
-                    return CreateSuccessResponse(id, new JObject());
-
-                case "tools/list":
-                    return CreateSuccessResponse(id, new JObject
-                    {
-                        ["tools"] = BuildToolsList()
-                    });
-
-                case "tools/call":
-                    string toolName = @params.Value<string>("name") ?? string.Empty;
-                    JObject args = @params["arguments"] as JObject ?? new JObject();
-                    return await ExecuteToolAsync(id, toolName, args).ConfigureAwait(false);
-
-                default:
-                    return CreateErrorResponse(id, -32601, "Method not found: " + method);
-            }
-        }
-
-        //
-        // MCP Tools
-        //
-
-        private JArray BuildToolsList()
-        {
-            return new JArray
-            {
-                new JObject
-                {
-                    ["name"] = "ping_editor",
-                    ["description"] = "Checks connection to the running LocalizationUE4 editor window and returns its status.",
-                    ["inputSchema"] = new JObject
-                    {
-                        ["type"] = "object",
-                        ["properties"] = new JObject(),
-                        ["required"] = new JArray()
-                    }
-                }
-                // Remaining tools (open_manifest, get_entries, update_entries, etc.) will be added here
-            };
-        }
-
-        private async Task<JObject> ExecuteToolAsync(JToken id, string toolName, JObject args)
+        private async Task AcceptLoopAsync(ServerRun run)
         {
             try
             {
-                switch (toolName)
+                while (!run.Token.IsCancellationRequested)
                 {
-                    case "ping_editor":
-                        string info = "LocalizationUE4 MCP Server is running on port " + Port;
-                        if (_runOnUiAsync != null)
-                        {
-                            await _runOnUiAsync(() =>
-                            {
-                                info += " (UI thread accessible)";
-                            }).ConfigureAwait(false);
-                        }
-                        return CreateToolResult(id, info, isError: false);
-
-                    default:
-                        return CreateErrorResponse(id, -32602, "Unknown tool: " + toolName);
-                }
-            }
-            catch (Exception ex)
-            {
-                return CreateToolResult(id, "Error: " + ex.Message, isError: true);
-            }
-        }
-
-        private static JObject CreateToolResult(JToken id, string text, bool isError)
-        {
-            return CreateSuccessResponse(id, new JObject
-            {
-                ["content"] = new JArray
-                {
-                    new JObject
+                    HttpListenerContext context;
+                    try
                     {
-                        ["type"] = "text",
-                        ["text"] = text
+                        context = await run.Listener.GetContextAsync().ConfigureAwait(false);
                     }
-                },
-                ["isError"] = isError
-            });
-        }
+                    catch (Exception ex)
+                    {
+                        if (!run.Token.IsCancellationRequested)
+                            Log("Accept failed: " + ex.Message);
+                        break;
+                    }
 
-        private static JObject CreateSuccessResponse(JToken id, JObject result)
-        {
-            return new JObject
-            {
-                ["jsonrpc"] = "2.0",
-                ["id"] = id,
-                ["result"] = result
-            };
-        }
+                    if (run.Token.IsCancellationRequested)
+                    {
+                        try { context.Response.Abort(); } catch { }
+                        break;
+                    }
 
-        private static JObject CreateErrorResponse(JToken id, int code, string message)
-        {
-            return new JObject
-            {
-                ["jsonrpc"] = "2.0",
-                ["id"] = id ?? JValue.CreateNull(),
-                ["error"] = new JObject
-                {
-                    ["code"] = code,
-                    ["message"] = message
+                    run.Track(HandleRequestAsync(run, context));
                 }
-            };
+            }
+            finally
+            {
+                run.MarkStopped();
+                if (!run.Token.IsCancellationRequested)
+                {
+                    try { run.Listener.Close(); } catch { }
+                }
+            }
         }
 
-        private static async Task WriteJsonAsync(HttpListenerResponse res, int statusCode, JObject payload)
+        private void Log(string message)
         {
-            byte[] buffer = Encoding.UTF8.GetBytes(payload.ToString(Formatting.None));
-            res.StatusCode = statusCode;
-            res.ContentType = "application/json; charset=utf-8";
-            res.ContentLength64 = buffer.Length;
-            await res.OutputStream.WriteAsync(buffer, 0, buffer.Length).ConfigureAwait(false);
-            res.Close();
+            try
+            {
+                if (_log != null)
+                    _log(message);
+                else
+                    Trace.WriteLine("[MCP] " + message);
+            }
+            catch { }
+        }
+
+        //
+        // Server Run
+        //
+
+        private sealed class ServerRun
+        {
+            private readonly object _tasksLock = new object();
+            private readonly HashSet<Task> _tasks = new HashSet<Task>();
+            private volatile bool _accepting = true;
+
+            public HttpListener Listener { get; }
+            public CancellationTokenSource Cts { get; }
+            public int Port { get; }
+            public Task AcceptTask { get; set; }
+            public CancellationToken Token => Cts.Token;
+            public bool IsAccepting => _accepting;
+
+            public ServerRun(HttpListener listener, CancellationTokenSource cts, int port)
+            {
+                Listener = listener;
+                Cts = cts;
+                Port = port;
+            }
+
+            public void MarkStopped()
+            {
+                _accepting = false;
+            }
+
+            public void Track(Task task)
+            {
+                if (task.IsCompleted)
+                    return;
+
+                lock (_tasksLock)
+                    _tasks.Add(task);
+                task.ContinueWith(completed =>
+                {
+                    lock (_tasksLock)
+                        _tasks.Remove(completed);
+                }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
+
+            public async Task DrainAsync(TimeSpan timeout)
+            {
+                if (AcceptTask != null)
+                {
+                    try { await AcceptTask.ConfigureAwait(false); } catch { }
+                }
+
+                Task[] pending;
+                lock (_tasksLock)
+                {
+                    pending = new Task[_tasks.Count];
+                    _tasks.CopyTo(pending);
+                }
+
+                if (pending.Length > 0)
+                {
+                    Task all = Task.WhenAll(pending);
+                    await Task.WhenAny(all, Task.Delay(timeout)).ConfigureAwait(false);
+                }
+
+                Cts.Dispose();
+            }
         }
     }
 }

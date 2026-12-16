@@ -6,6 +6,7 @@ using System.Media;
 using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -25,6 +26,7 @@ namespace TranslationEditor
 
         private FindDialog findDlg = null;
         private McpServer mcpServer = null;
+        private readonly object mcpLogLock = new object();
         private Properties.Settings settings => Properties.Settings.Default;
 
         private readonly Bitmap mcpDotOn = CreateDotBitmap(Color.FromArgb(0x2E, 0x7D, 0x32));
@@ -606,29 +608,52 @@ namespace TranslationEditor
                 : "MCP server stopped";
         }
 
-        private Task RunOnUiAsync(Action action)
+        private async Task RunOnUiAsync(Action action, CancellationToken token)
         {
             var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (InvokeRequired)
+            using (token.Register(() => tcs.TrySetCanceled()))
             {
-                BeginInvoke(new Action(() =>
+                Action work = () =>
                 {
-                    try { action(); tcs.SetResult(true); }
-                    catch (Exception ex) { tcs.SetException(ex); }
-                }));
+                    if (token.IsCancellationRequested)
+                    {
+                        tcs.TrySetCanceled();
+                        return;
+                    }
+                    try { action(); tcs.TrySetResult(true); }
+                    catch (Exception ex) { tcs.TrySetException(ex); }
+                };
+
+                if (InvokeRequired)
+                {
+                    try { BeginInvoke(work); }
+                    catch (InvalidOperationException) { tcs.TrySetCanceled(); }
+                }
+                else
+                {
+                    work();
+                }
+
+                await tcs.Task.ConfigureAwait(false);
             }
-            else
+        }
+
+        private void LogMcp(string message)
+        {
+            try
             {
-                try { action(); tcs.SetResult(true); }
-                catch (Exception ex) { tcs.SetException(ex); }
+                string path = Path.Combine(Path.GetTempPath(), "TranslationEditor-mcp.log");
+                lock (mcpLogLock)
+                    File.AppendAllText(path,
+                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " " + message + Environment.NewLine, Encoding.UTF8);
             }
-            return tcs.Task;
+            catch { }
         }
 
         private void SyncMcpServer()
         {
             if (mcpServer == null)
-                mcpServer = new McpServer(RunOnUiAsync);
+                mcpServer = new McpServer(RunOnUiAsync, LogMcp);
 
             if (!settings.McpEnabled)
             {

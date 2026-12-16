@@ -481,7 +481,7 @@
             // importDlg
             // 
             this.importDlg.DefaultExt = "xlsx";
-            this.importDlg.Filter = "Excel Files|*.xlsx|CSV Files|*.csv|All Files|*.*";
+            this.importDlg.Filter = "Supported Files|*.xlsx;*.csv|All Files|*.*";
             this.importDlg.Title = "Import";
             // 
             // namespaceEdit

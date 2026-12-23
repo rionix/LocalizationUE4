@@ -139,11 +139,29 @@ Check 'tools/list' $r 200 {
 $r = Send-Mcp -Body (New-Body 'tools/list')
 Check 'tools/list without version header' $r 200 { param($x) $x.Json.result.tools.Count -ge 1 }
 
+$r = Send-Mcp -Body (New-Body 'tools/list')
+Check 'tools/list exposes document tools' $r 200 {
+    param($x)
+    $tools = @($x.Json.result.tools)
+    $getRecord = @($tools | Where-Object { $_.name -eq 'get_record' })[0]
+    $tools.Count -eq 12 -and
+    @($tools | Where-Object { $_.name -eq 'set_translations' }).Count -eq 1 -and
+    @($tools | Where-Object { $_.name -eq 'save_document' }).Count -eq 1 -and
+    $getRecord.inputSchema.required -notcontains 'namespace'
+}
+
+$r = Send-Mcp -Headers $legacyHeaders -Body (New-Body 'tools/call' @{ name = 'get_document_info'; arguments = @{} })
+Check 'tools/call get_document_info' $r 200 {
+    param($x)
+    $x.Json.result.isError -eq $false -and
+    $x.Json.result.content[0].text -like '*"has_document"*'
+}
+
 $r = Send-Mcp -Headers $legacyHeaders -Body (New-Body 'tools/call' @{ name = 'ping_editor'; arguments = @{} })
 Check 'tools/call ping_editor' $r 200 {
     param($x)
     $x.Json.result.isError -eq $false -and
-    $x.Json.result.content[0].text -like '*UI thread accessible*' -and
+    $x.Json.result.content[0].text -like '*LocalizationUE4 MCP Server*' -and
     $null -eq $x.Json.result.resultType
 }
 

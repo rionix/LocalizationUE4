@@ -20,7 +20,7 @@ namespace TranslationEditor
         //
 
         private readonly object _sync = new object();
-        private readonly Func<Action, CancellationToken, Task> _runOnUiAsync;
+        private readonly UnrealDocument _document;
         private readonly Action<string> _log;
         private ServerRun _run;
 
@@ -52,9 +52,11 @@ namespace TranslationEditor
         // Constructors and destructor
         //
 
-        public McpServer(Func<Action, CancellationToken, Task> runOnUiAsync = null, Action<string> log = null)
+        public McpServer(UnrealDocument document, Action<string> log = null)
         {
-            _runOnUiAsync = runOnUiAsync;
+            if (document == null)
+                throw new ArgumentNullException("document");
+            _document = document;
             _log = log;
         }
 

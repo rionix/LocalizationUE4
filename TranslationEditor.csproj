@@ -75,6 +75,7 @@
     <Compile Include="McpServer.cs" />
     <Compile Include="McpServer.Http.cs" />
     <Compile Include="McpServer.Protocol.cs" />
+    <Compile Include="McpServer.Tools.cs" />
     <Compile Include="Options.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -83,6 +84,10 @@
     </Compile>
     <Compile Include="JsonSerializer.cs" />
     <Compile Include="InternalFormat.cs" />
+    <Compile Include="UnrealDocument.cs" />
+    <Compile Include="UnrealDocument.Model.cs" />
+    <Compile Include="UnrealDocument.Storage.cs" />
+    <Compile Include="UnrealDocument.Types.cs" />
     <Compile Include="UnrealFormat.cs" />
     <Compile Include="MainFrame.cs">
       <SubType>Form</SubType>

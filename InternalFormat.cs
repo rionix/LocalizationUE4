@@ -3,6 +3,9 @@ using System.Collections.Generic;
 
 namespace TranslationEditor
 {
+    // Live in-memory document model. UnrealDocument owns and protects an instance
+    // and exposes immutable snapshots from UnrealDocument.Types.cs to callers.
+
     public class InternalText
     {
         public string Culture { get; set; }

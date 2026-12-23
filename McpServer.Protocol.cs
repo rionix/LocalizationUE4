@@ -4,12 +4,12 @@ using System.Linq;
 using System.Net;
 using System.Reflection;
 using System.Threading;
-using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
 namespace TranslationEditor
 {
+    // JSON-RPC protocol layer: request validation, dispatch and response envelopes.
     public partial class McpServer
     {
         //
@@ -129,7 +129,7 @@ namespace TranslationEditor
         // MCP Methods
         //
 
-        private async Task<JObject> DispatchRequestAsync(ParsedRequest request, int port, CancellationToken token)
+        private JObject DispatchRequest(ParsedRequest request, int port, CancellationToken token)
         {
             switch (request.Method)
             {
@@ -143,7 +143,7 @@ namespace TranslationEditor
                     return new JObject { ["tools"] = BuildToolsList() };
 
                 case "tools/call":
-                    return await ExecuteToolCallAsync(request.Params, port, token).ConfigureAwait(false);
+                    return ExecuteToolCall(request.Params, port, token);
 
                 default:
                     throw MethodNotFound("Method not found: " + request.Method);
@@ -173,63 +173,6 @@ namespace TranslationEditor
                     ["version"] = ServerVersion
                 }
             };
-        }
-
-        private static JArray BuildToolsList()
-        {
-            return new JArray
-            {
-                new JObject
-                {
-                    ["name"] = "ping_editor",
-                    ["description"] = "Checks connection to the running LocalizationUE4 editor window and returns its status.",
-                    ["inputSchema"] = new JObject
-                    {
-                        ["type"] = "object",
-                        ["properties"] = new JObject(),
-                        ["required"] = new JArray()
-                    }
-                }
-            };
-        }
-
-        //
-        // MCP Tools
-        //
-
-        private async Task<JObject> ExecuteToolCallAsync(JObject @params, int port, CancellationToken token)
-        {
-            string toolName = GetString(@params, "name");
-            if (string.IsNullOrEmpty(toolName))
-                throw InvalidParams("tools/call requires params.name (string)");
-
-            JToken argsToken = @params["arguments"];
-            if (argsToken != null && argsToken.Type != JTokenType.Object)
-                throw InvalidParams("tools/call params.arguments must be an object");
-
-            if (toolName != "ping_editor")
-                throw InvalidParams("Unknown tool: " + toolName);
-
-            try
-            {
-                string info = "LocalizationUE4 MCP Server is running on port " + port;
-                if (_runOnUiAsync != null)
-                {
-                    await _runOnUiAsync(() =>
-                    {
-                        info += " (UI thread accessible)";
-                    }, token).ConfigureAwait(false);
-                }
-                return CreateToolResult(info, isError: false);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                return CreateToolResult("Error: " + ex.Message, isError: true);
-            }
         }
 
         //

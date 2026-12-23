@@ -82,7 +82,7 @@ namespace TranslationEditor
                     return;
                 }
 
-                JObject result = await DispatchRequestAsync(request, run.Port, run.Token).ConfigureAwait(false);
+                JObject result = DispatchRequest(request, run.Port, run.Token);
                 await WriteJsonAsync(res, HttpStatusCode.OK, CreateResultResponse(request.Id, result)).ConfigureAwait(false);
             }
             catch (ProtocolException ex)

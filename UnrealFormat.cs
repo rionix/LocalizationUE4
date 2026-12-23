@@ -3,6 +3,9 @@ using Newtonsoft.Json;
 
 namespace TranslationEditor
 {
+    // Serialization DTOs for Unreal Engine .manifest and .archive JSON files.
+    // Only JsonSerializer maps them to and from the live InternalFormat model.
+
     public class UnrealText
     {
         [JsonProperty("Text")]

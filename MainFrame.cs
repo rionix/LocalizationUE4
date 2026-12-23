@@ -6,7 +6,6 @@ using System.Media;
 using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -18,15 +17,16 @@ namespace TranslationEditor
         // DATA
         //
 
-        public InternalFormat document = null;
+        private readonly UnrealDocument document = new UnrealDocument();
 
-        private string fileName = "";
         private string manifestDir = "";
         private string exportDir = "";
 
         private FindDialog findDlg = null;
         private McpServer mcpServer = null;
         private readonly object mcpLogLock = new object();
+        private bool updatingUi = false;
+        private bool busy = false;
         private Properties.Settings settings => Properties.Settings.Default;
 
         private readonly Bitmap mcpDotOn = CreateDotBitmap(Color.FromArgb(0x2E, 0x7D, 0x32));
@@ -42,6 +42,7 @@ namespace TranslationEditor
             Icon = Properties.Resources.icon_main;
 
             findDlg = new FindDialog();
+            document.Changed += OnDocumentChanged;
 
             Application.Idle += new EventHandler(OnIdle);
 
@@ -62,6 +63,14 @@ namespace TranslationEditor
 
         private void OnFormClosing(object sender, FormClosingEventArgs e)
         {
+            if (document.HasDocument && document.IsDirty && !ConfirmDiscardChanges())
+            {
+                e.Cancel = true;
+                return;
+            }
+
+            document.Changed -= OnDocumentChanged;
+
             if (mcpServer != null)
             {
                 mcpServer.Dispose();
@@ -73,167 +82,149 @@ namespace TranslationEditor
         // File actions (Open, Save, Import and Export)
         //
 
-        private void OnOpen(object sender, EventArgs e)
+        private sealed class FileSelection
         {
-            if (manifestDir != "")
-                openDlg.InitialDirectory = manifestDir;
-
-            if (openDlg.ShowDialog(this) == DialogResult.OK)
-            {
-                manifestDir = Path.GetDirectoryName(openDlg.FileName);
-                status.Text = "Loading... Please wait.";
-                document = new InternalFormat();
-
-                fileName = openDlg.FileName;
-                string DirName = Path.GetDirectoryName(fileName);
-                string Title = Path.GetFileNameWithoutExtension(fileName);
-
-                try
-                {
-                    string FileText = "";
-                    byte[] FileData = null;
-
-                    FileText = File.ReadAllText(fileName);
-                    JsonSerializer.LoadFromManifest(document, fileName, FileText);
-
-                    string metaname = Path.ChangeExtension(fileName, "locmeta");
-                    if (File.Exists(metaname))
-                    {
-                        FileData = File.ReadAllBytes(metaname);
-                        JsonSerializer.LoadFromLocMeta(document, FileData);
-                    }
-                    else
-                        throw new FileNotFoundException("Can't find file: '" + Path.GetFileName(metaname) +
-                            "'. Please compile translations in Unreal Engine before using this utility.", metaname);
-
-                    var dirs = Directory.GetDirectories(DirName);
-                    foreach (var subdir in dirs)
-                    {
-                        string culture = subdir.Replace(DirName + Path.DirectorySeparatorChar, "");
-                        string name = Path.Combine(subdir, Title + ".archive");
-                        FileText = File.ReadAllText(name);
-                        JsonSerializer.LoadFromArchive(document, culture, FileText);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    document = null;
-                    MessageBox.Show(this, ex.Message, "Error!", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
-
-                UpdateAll();
-                status.Text = "All files loaded.";
-            }
+            public string Path;
+            public bool Force;
         }
 
-        private void OnSave(object sender, EventArgs e)
+        private FileSelection PickFile(FileDialog dialog, ref string directory, bool confirmReplace)
         {
-            if (document == null)
-                return;
-            if (fileName == "")
-                return;
+            if (!string.IsNullOrEmpty(directory))
+                dialog.InitialDirectory = directory;
 
-            status.Text = "Saving... Please wait.";
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+                return null;
 
-            string DirName = Path.GetDirectoryName(fileName);
-            string Title = Path.GetFileNameWithoutExtension(fileName);
+            bool force = false;
+            if (confirmReplace && document.HasDocument && document.IsDirty)
+            {
+                if (!ConfirmDiscardChanges())
+                    return null;
+                force = true;
+            }
+
+            directory = Path.GetDirectoryName(dialog.FileName);
+            return new FileSelection { Path = dialog.FileName, Force = force };
+        }
+
+        private bool ConfirmDiscardChanges()
+        {
+            DialogResult result = MessageBox.Show(this,
+                "The current document has unsaved changes. Discard them?",
+                "Unsaved changes", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            return result == DialogResult.Yes;
+        }
+
+        private async Task RunOperationAsync(string startStatus, string successStatus, string failureStatus,
+            Func<Task> operation)
+        {
+            busy = true;
+            OnIdle(this, EventArgs.Empty);
+            status.Text = startStatus;
 
             try
             {
-                string FileText = JsonSerializer.SaveToManifest(document);
-                File.WriteAllText(fileName, FileText, Encoding.Unicode);
-
-                foreach (var culture in document.Cultures)
-                {
-                    string dname = Path.Combine(DirName, culture);
-                    string fname = Path.Combine(dname, Title + ".archive");
-                    FileText = JsonSerializer.SaveToArchive(document, culture);
-                    Directory.CreateDirectory(dname);
-                    File.WriteAllText(fname, FileText, Encoding.Unicode);
-                }
+                await operation();
+                status.Text = successStatus;
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, "Error!", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                ShowError(ex);
+                status.Text = failureStatus;
             }
-
-            status.Text = "All files saved.";
+            finally
+            {
+                busy = false;
+                OnIdle(this, EventArgs.Empty);
+            }
         }
 
-        private void OnSaveAs(object sender, EventArgs e)
+        private async void OnOpen(object sender, EventArgs e)
         {
-            if (document == null)
+            if (busy)
                 return;
 
-            if (manifestDir != "")
-                saveDlg.InitialDirectory = manifestDir;
-
-            if (saveDlg.ShowDialog(this) == DialogResult.OK)
-            {
-                manifestDir = Path.GetDirectoryName(saveDlg.FileName);
-                fileName = saveDlg.FileName;
-                OnSave(sender, e);
-            }
-        }
-
-        private void OnImport(object sender, EventArgs e)
-        {
-            if (exportDir != "")
-                importDlg.InitialDirectory = exportDir;
-
-            if (importDlg.ShowDialog(this) == DialogResult.OK)
-            {
-                string filePath = importDlg.FileName;
-                exportDir = Path.GetDirectoryName(filePath);
-                status.Text = "Importing... Please wait.";
-                try
-                {
-                    string ext = Path.GetExtension(filePath);
-                    if (ext == ".xlsx")
-                        document = ExcelSerializer.Import(filePath);
-                    else if (ext == ".csv")
-                        document = CsvSerializer.Import(filePath);
-                    else
-                        throw new Exception("Unsupported file format!");
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show(this, ex.Message, "Error!", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
-                UpdateAll();
-                status.Text = "Import finished.";
-            }
-        }
-
-        private void OnExport(object sender, EventArgs e)
-        {
-            if (document == null)
+            FileSelection file = PickFile(openDlg, ref manifestDir, confirmReplace: true);
+            if (file == null)
                 return;
 
-            if (exportDir != "")
-                exportDlg.InitialDirectory = exportDir;
+            await RunOperationAsync(
+                "Loading... Please wait.",
+                "All files loaded.",
+                "Loading failed.",
+                () => Task.Run(() => document.Load(file.Path, file.Force)));
+        }
 
-            if (exportDlg.ShowDialog(this) == DialogResult.OK)
+        private async void OnSave(object sender, EventArgs e)
+        {
+            if (busy || !document.HasDocument)
+                return;
+
+            if (string.IsNullOrEmpty(document.ManifestPath))
             {
-                string filePath = exportDlg.FileName;
-                exportDir = Path.GetDirectoryName(filePath);
-                status.Text = "Exporting... Please wait.";
-                try
-                {
-                    string ext = Path.GetExtension(filePath);
-                    if (ext == ".xlsx")
-                        ExcelSerializer.Export(document, filePath);
-                    else if (ext == ".csv")
-                        CsvSerializer.Export(document, filePath);
-                    else
-                        throw new Exception("Unsupported file format!");
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show(this, ex.Message, "Error!", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
-                status.Text = "Export finished.";
+                OnSaveAs(sender, e);
+                return;
             }
+
+            await RunOperationAsync(
+                "Saving... Please wait.",
+                "All files saved.",
+                "Saving failed.",
+                () => Task.Run(() => document.Save()));
+        }
+
+        private async void OnSaveAs(object sender, EventArgs e)
+        {
+            if (busy || !document.HasDocument)
+                return;
+
+            FileSelection file = PickFile(saveDlg, ref manifestDir, confirmReplace: false);
+            if (file == null)
+                return;
+
+            await RunOperationAsync(
+                "Saving... Please wait.",
+                "All files saved.",
+                "Saving failed.",
+                () => Task.Run(() => document.SaveAs(file.Path)));
+        }
+
+        private async void OnImport(object sender, EventArgs e)
+        {
+            if (busy)
+                return;
+
+            FileSelection file = PickFile(importDlg, ref exportDir, confirmReplace: true);
+            if (file == null)
+                return;
+
+            await RunOperationAsync(
+                "Importing... Please wait.",
+                "Import finished.",
+                "Import failed.",
+                () => Task.Run(() => document.Import(file.Path, file.Force)));
+        }
+
+        private async void OnExport(object sender, EventArgs e)
+        {
+            if (busy || !document.HasDocument)
+                return;
+
+            FileSelection file = PickFile(exportDlg, ref exportDir, confirmReplace: false);
+            if (file == null)
+                return;
+
+            await RunOperationAsync(
+                "Exporting... Please wait.",
+                "Export finished.",
+                "Export failed.",
+                () => Task.Run(() => document.Export(file.Path)));
+        }
+
+        private void ShowError(Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Error!", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 
         //
@@ -249,7 +240,7 @@ namespace TranslationEditor
                 if (dataGrid.SelectedRows.Count > 0)
                 {
                     DataGridViewRow row = dataGrid.SelectedRows[0];
-                    string text = row.Cells[4].Value.ToString();
+                    string text = Convert.ToString(row.Cells[4].Value);
                     if (escapingCharactersMenuBtn.Checked)
                         text = text.Replace("\r", "\\r").Replace("\n", "\\n").Replace("\"", "\\\"");
                     if (text.Length > 0)
@@ -274,8 +265,8 @@ namespace TranslationEditor
                     string text = Clipboard.GetText();
                     if (escapingCharactersMenuBtn.Checked)
                         text = text.Replace("\\r", "\r").Replace("\\n", "\n").Replace("\\\"", "\"");
-                    SetRowTranslation(row, text);
-                    translationEdit.Text = text;
+                    if (SetRowTranslation(row, text))
+                        translationEdit.Text = text;
                 }
                 else
                     SystemSounds.Beep.Play();
@@ -287,9 +278,9 @@ namespace TranslationEditor
             if (dataGrid.SelectedRows.Count > 0)
             {
                 DataGridViewRow row = dataGrid.SelectedRows[0];
-                string text = row.Cells[3].Value.ToString();
-                SetRowTranslation(row, text);
-                translationEdit.Text = text;
+                string text = Convert.ToString(row.Cells[3].Value);
+                if (SetRowTranslation(row, text))
+                    translationEdit.Text = text;
             }
         }
 
@@ -329,14 +320,96 @@ namespace TranslationEditor
         }
 
         //
+        // Document change notifications
+        //
+
+        private void OnDocumentChanged(object sender, DocumentChangedEventArgs e)
+        {
+            if (IsDisposed)
+                return;
+
+            if (InvokeRequired)
+            {
+                try { BeginInvoke(new Action<DocumentChangedEventArgs>(ApplyDocumentChange), e); }
+                catch (InvalidOperationException) { }
+                return;
+            }
+
+            ApplyDocumentChange(e);
+        }
+
+        private void ApplyDocumentChange(DocumentChangedEventArgs e)
+        {
+            if (IsDisposed)
+                return;
+
+            if (e.Kind == DocumentChangeKind.DocumentReplaced)
+            {
+                UpdateAll();
+                return;
+            }
+
+            if (e.Kind == DocumentChangeKind.RecordsChanged)
+            {
+                ApplyRecordChanges(e.Records);
+                return;
+            }
+
+            OnIdle(this, EventArgs.Empty);
+        }
+
+        private void ApplyRecordChanges(System.Collections.Generic.IList<RecordReference> records)
+        {
+            if (!document.HasDocument || records == null || records.Count == 0)
+                return;
+
+            string culture = CurrentCulture;
+            foreach (RecordReference reference in records)
+            {
+                DataGridViewRow row = FindRow(reference);
+                if (row == null)
+                    continue;
+
+                try
+                {
+                    DocumentRecord record = document.GetRecord(reference, culture);
+                    row.Cells[4].Value = record.Translation;
+                }
+                catch (DocumentException)
+                {
+                    // A concurrent document replacement will raise DocumentReplaced and rebuild the grid.
+                }
+            }
+
+            UpdateVisibility();
+            OnSelectedIndexChanged(this, EventArgs.Empty);
+        }
+
+        private DataGridViewRow FindRow(RecordReference reference)
+        {
+            if (reference == null)
+                return null;
+
+            foreach (DataGridViewRow row in dataGrid.Rows)
+            {
+                if (reference.Equals(row.Tag as RecordReference))
+                    return row;
+            }
+            return null;
+        }
+
+        //
         // Form events
         //
 
         private void OnCultureChanged(object sender, EventArgs e)
         {
-            UpdateLocaleListTranslation();
-            OnSelectedIndexChanged(sender, e);
+            if (updatingUi)
+                return;
+
+            ReloadRows();
             UpdateVisibility();
+            OnSelectedIndexChanged(sender, e);
         }
 
         private void OnSelectedIndexChanged(object sender, EventArgs e)
@@ -344,22 +417,28 @@ namespace TranslationEditor
             if (dataGrid.SelectedRows.Count > 0)
             {
                 DataGridViewRow row = dataGrid.SelectedRows[0];
-                InternalRecord record = (InternalRecord)row.Tag;
-                if (record != null)
+                RecordReference reference = row.Tag as RecordReference;
+                if (reference != null && document.HasDocument)
                 {
-                    namespaceEdit.Text = (row.Cells[1].Value != null) ? row.Cells[1].Value.ToString() : "";
-                    keyEdit.Text = record.Key;
-                    pathEdit.Text = record.Path;
-                    translationEdit.Text = (row.Cells[4].Value != null) ? row.Cells[4].Value.ToString() : "";
+                    try
+                    {
+                        DocumentRecord record = document.GetRecord(reference, CurrentCulture);
+                        namespaceEdit.Text = record.Namespace;
+                        keyEdit.Text = record.Key;
+                        pathEdit.Text = record.Path;
+                        translationEdit.Text = record.Translation;
+                        return;
+                    }
+                    catch (DocumentException)
+                    {
+                    }
                 }
             }
-            else
-            {
-                namespaceEdit.Text = "";
-                keyEdit.Text = "";
-                pathEdit.Text = "";
-                translationEdit.Text = "";
-            }
+
+            namespaceEdit.Text = "";
+            keyEdit.Text = "";
+            pathEdit.Text = "";
+            translationEdit.Text = "";
         }
 
         private void OnTranslationKeyDown(object sender, KeyEventArgs e)
@@ -379,11 +458,18 @@ namespace TranslationEditor
 
         public void OnIdle(object sender, EventArgs e)
         {
-            saveMenuBtn.Enabled = (document != null) && (fileName != "");
-            saveToolBtn.Enabled = (document != null) && (fileName != "");
-            saveAsMenuBtn.Enabled = (document != null);
-            exportMenuBtn.Enabled = (document != null);
-            exportToolBtn.Enabled = (document != null);
+            bool hasDocument = document.HasDocument;
+            bool hasPath = hasDocument && !string.IsNullOrEmpty(document.ManifestPath);
+
+            openMenuBtn.Enabled = !busy;
+            openToolBtn.Enabled = !busy;
+            importMenuBtn.Enabled = !busy;
+            importToolBtn.Enabled = !busy;
+            saveMenuBtn.Enabled = !busy && hasPath;
+            saveToolBtn.Enabled = !busy && hasPath;
+            saveAsMenuBtn.Enabled = !busy && hasDocument;
+            exportMenuBtn.Enabled = !busy && hasDocument;
+            exportToolBtn.Enabled = !busy && hasDocument;
             findMenuBtn.Checked = findDlg.Visible;
             findToolBtn.Checked = findDlg.Visible;
         }
@@ -392,97 +478,132 @@ namespace TranslationEditor
         // Update methods
         //
 
+        private string CurrentCulture
+        {
+            get
+            {
+                object selected = cultureCombo.SelectedItem;
+                return selected != null ? selected.ToString() : "";
+            }
+        }
+
         private void UpdateAll()
         {
-            dataGrid.Rows.Clear();
-            UpdateCultureCombo();
-            UpdateLocaleListWithoutTranslation();
-            UpdateLocaleListTranslation();
+            updatingUi = true;
+            try
+            {
+                dataGrid.Rows.Clear();
+                UpdateCultureCombo();
+            }
+            finally
+            {
+                updatingUi = false;
+            }
+
+            ReloadRows();
             UpdateVisibility();
             OnSelectedIndexChanged(this, null);
+            OnIdle(this, EventArgs.Empty);
         }
 
         private void UpdateCultureCombo()
         {
-            if (document == null)
+            cultureCombo.Items.Clear();
+            if (!document.HasDocument)
             {
-                cultureCombo.Items.Clear();
                 nativeCulture.Text = "Native Culture";
+                return;
             }
-            else
+
+            DocumentInfo info = document.GetInfo();
+            cultureCombo.BeginUpdate();
+            try
             {
-                cultureCombo.BeginUpdate();
-                cultureCombo.Items.Clear();
-                foreach (string s in document.Cultures)
-                    cultureCombo.Items.Add(s);
+                foreach (CultureStatistics culture in info.Cultures)
+                    cultureCombo.Items.Add(culture.Culture);
+
                 if (cultureCombo.Items.Count > 0)
                     cultureCombo.SelectedIndex = 0;
-                cultureCombo.EndUpdate();
-                nativeCulture.Text = "Native Culture: [" + document.NativeCulture + "]";
             }
+            finally
+            {
+                cultureCombo.EndUpdate();
+            }
+            nativeCulture.Text = "Native Culture: [" + info.NativeCulture + "]";
         }
 
-        private void UpdateLocaleListWithoutTranslation()
+        private void ReloadRows()
         {
+            string culture = CurrentCulture;
+            RecordReference selected = null;
+            if (dataGrid.SelectedRows.Count > 0)
+                selected = dataGrid.SelectedRows[0].Tag as RecordReference;
+
             dataGrid.SuspendLayout();
-            dataGrid.Rows.Clear();
-            if (document != null)
+            try
             {
-                int index = 0;
-                foreach (var ns in document.Namespaces)
+                dataGrid.Rows.Clear();
+                if (document.HasDocument)
                 {
-                    foreach (var rec in ns.Children)
+                    RecordQueryResult result = document.QueryRecords(new RecordQuery { Culture = culture });
+                    foreach (DocumentRecord record in result.Records)
                     {
-                        dataGrid.Rows.Add(new string[]
+                        int index = dataGrid.Rows.Add(new string[]
                         {
-                            (index + 1).ToString(),
-                            ns.Name, rec.Key,
-                            rec.Source, ""
+                            record.Index.ToString(),
+                            record.Namespace,
+                            record.Key,
+                            record.Source,
+                            record.Translation
                         });
-                        dataGrid.Rows[index].Tag = rec;
+                        dataGrid.Rows[index].Tag = record.Reference;
 
-                        // Compare native culture and source text (must be the same)
-                        if (rec.Source != rec[document.NativeCulture])
+                        if (record.SourceMismatch)
                             dataGrid.Rows[index].DefaultCellStyle.BackColor = Color.FromArgb(255, 163, 141);
+                    }
+                    rowCount.Text = "Rows: " + dataGrid.RowCount.ToString();
 
-                        index++;
+                    if (selected != null)
+                    {
+                        foreach (DataGridViewRow row in dataGrid.Rows)
+                        {
+                            if (selected.Equals(row.Tag as RecordReference))
+                            {
+                                row.Selected = true;
+                                dataGrid.CurrentCell = row.Cells[0];
+                                break;
+                            }
+                        }
                     }
                 }
-                rowCount.Text = "Rows: " + dataGrid.RowCount.ToString();
-            }
-            else
-            {
-                rowCount.Text = "Rows";
-            }
-            dataGrid.ResumeLayout();
-        }
-
-        private void UpdateLocaleListTranslation()
-        {
-            dataGrid.SuspendLayout();
-            if (document != null)
-            {
-                string culture = cultureCombo.Text;
-                foreach (DataGridViewRow item in dataGrid.Rows)
+                else
                 {
-                    InternalRecord record = (InternalRecord)item.Tag;
-                    item.Cells[4].Value = record[culture];
+                    rowCount.Text = "Rows";
                 }
             }
-            dataGrid.ResumeLayout();
+            finally
+            {
+                dataGrid.ResumeLayout();
+            }
         }
 
         private void UpdateVisibility()
         {
             dataGrid.SuspendLayout();
-            foreach (DataGridViewRow item in dataGrid.Rows)
+            try
             {
-                if (hideTranslatedMenuBtn.Checked)
-                    item.Visible = (item.Cells[4].Value.ToString() == "");
-                else
-                    item.Visible = true;
+                foreach (DataGridViewRow item in dataGrid.Rows)
+                {
+                    if (hideTranslatedMenuBtn.Checked)
+                        item.Visible = Convert.ToString(item.Cells[4].Value) == "";
+                    else
+                        item.Visible = true;
+                }
             }
-            dataGrid.ResumeLayout();
+            finally
+            {
+                dataGrid.ResumeLayout();
+            }
         }
 
         private void OnSortCompare(object sender, DataGridViewSortCompareEventArgs e)
@@ -498,11 +619,11 @@ namespace TranslationEditor
             else if (e.Column.Index == 2)
             {
                 var grid = sender as DataGridView;
-                string namespace1 = grid.Rows[e.RowIndex1].Cells[1].Value.ToString();
-                string namespace2 = grid.Rows[e.RowIndex2].Cells[1].Value.ToString();
+                string namespace1 = Convert.ToString(grid.Rows[e.RowIndex1].Cells[1].Value);
+                string namespace2 = Convert.ToString(grid.Rows[e.RowIndex2].Cells[1].Value);
                 e.SortResult = string.Compare(namespace1, namespace2);
                 if (e.SortResult == 0)
-                    e.SortResult = string.Compare(e.CellValue1.ToString(), e.CellValue2.ToString());
+                    e.SortResult = string.Compare(Convert.ToString(e.CellValue1), Convert.ToString(e.CellValue2));
                 e.Handled = true;
             }
         }
@@ -531,8 +652,8 @@ namespace TranslationEditor
                 var row = dataGrid.Rows[index];
                 if (!row.Visible)
                     return false;
-                string source = row.Cells[3].Value.ToString();
-                string translation = row.Cells[4].Value.ToString();
+                string source = Convert.ToString(row.Cells[3].Value);
+                string translation = Convert.ToString(row.Cells[4].Value);
                 bool source_match = Regex.IsMatch(source, pattern, options);
                 bool translation_match = Regex.IsMatch(translation, pattern, options);
                 return source_match || translation_match;
@@ -608,36 +729,6 @@ namespace TranslationEditor
                 : "MCP server stopped";
         }
 
-        private async Task RunOnUiAsync(Action action, CancellationToken token)
-        {
-            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            using (token.Register(() => tcs.TrySetCanceled()))
-            {
-                Action work = () =>
-                {
-                    if (token.IsCancellationRequested)
-                    {
-                        tcs.TrySetCanceled();
-                        return;
-                    }
-                    try { action(); tcs.TrySetResult(true); }
-                    catch (Exception ex) { tcs.TrySetException(ex); }
-                };
-
-                if (InvokeRequired)
-                {
-                    try { BeginInvoke(work); }
-                    catch (InvalidOperationException) { tcs.TrySetCanceled(); }
-                }
-                else
-                {
-                    work();
-                }
-
-                await tcs.Task.ConfigureAwait(false);
-            }
-        }
-
         private void LogMcp(string message)
         {
             try
@@ -653,7 +744,7 @@ namespace TranslationEditor
         private void SyncMcpServer()
         {
             if (mcpServer == null)
-                mcpServer = new McpServer(RunOnUiAsync, LogMcp);
+                mcpServer = new McpServer(document, LogMcp);
 
             if (!settings.McpEnabled)
             {
@@ -686,14 +777,25 @@ namespace TranslationEditor
         // Utilites
         //
 
-        public void SetRowTranslation(DataGridViewRow row, string text)
+        public bool SetRowTranslation(DataGridViewRow row, string text)
         {
-            InternalRecord record = (InternalRecord)row.Tag;
-            if (record != null)
+            if (busy)
+                return false;
+
+            RecordReference reference = row.Tag as RecordReference;
+            string culture = CurrentCulture;
+            if (reference == null || culture == "")
+                return false;
+
+            try
             {
-                string culture = cultureCombo.SelectedItem.ToString();
-                row.Cells[4].Value = text;
-                record[culture] = text;
+                document.SetTranslation(reference, culture, text);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ShowError(ex);
+                return false;
             }
         }
 

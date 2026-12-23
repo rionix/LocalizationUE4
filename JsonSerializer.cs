@@ -1,5 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Text;
 using Newtonsoft.Json;
 
 namespace TranslationEditor
@@ -260,6 +262,51 @@ namespace TranslationEditor
                     throw new FormatException("String length is too short.");
                 offset = SaveNum + 4;
                 return System.Text.Encoding.UTF8.GetString(src, index + 4, SaveNum - 1);
+            }
+        }
+
+        private static void WriteLocMetaString(BinaryWriter writer, string value)
+        {
+            bool ansi = true;
+            foreach (char c in value)
+            {
+                if (c > 0x7F)
+                {
+                    ansi = false;
+                    break;
+                }
+            }
+
+            // The length includes the null terminator; negative means UTF-16.
+            if (ansi)
+            {
+                byte[] bytes = Encoding.UTF8.GetBytes(value);
+                writer.Write(bytes.Length + 1);
+                writer.Write(bytes);
+                writer.Write((byte)0);
+            }
+            else
+            {
+                writer.Write(-(value.Length + 1));
+                writer.Write(Encoding.Unicode.GetBytes(value));
+                writer.Write((ushort)0);
+            }
+        }
+
+        public static byte[] SaveToLocMeta(InternalFormat document)
+        {
+            using (var stream = new MemoryStream())
+            using (var writer = new BinaryWriter(stream))
+            {
+                writer.Write(0xA14CEE4FU);
+                writer.Write(0x83554868U);
+                writer.Write(0xBD464C6CU);
+                writer.Write(0x7C50DA70U);
+                writer.Write((byte)0); // file version
+
+                WriteLocMetaString(writer, document.NativeCulture ?? "");
+                WriteLocMetaString(writer, document.NativeLocRes ?? "");
+                return stream.ToArray();
             }
         }
 
